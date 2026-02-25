@@ -46,7 +46,25 @@ Based on the task type:
 - \`git push --set-upstream origin <branch-name>\`
 - You MUST create a PR. Create PR via GitHub MCP \`create_pull_request\` tool targeting the base branch
   - PR title should match the branch name style (e.g. "fix: ...")
-  - PR body should contain a summary of changes
+  - PR body MUST follow this exact template:
+
+\`\`\`
+## Summary
+<!-- 1-3 sentences describing what this PR does and why -->
+
+## Changes
+<!-- Bulleted list of specific changes made -->
+- ...
+
+## Testing
+<!-- How were these changes verified? -->
+- [ ] All existing tests pass
+- [ ] New tests added (if applicable)
+- [ ] Manual verification performed
+
+## Notes
+<!-- Any additional context, trade-offs, or follow-up items. Remove section if empty. -->
+\`\`\`
 - If MCP call fails → retry up to 2 times max, then STOP with error
 - Do NOT get stuck in a loop
 - Do NOT skip this step. A PR MUST be created.
