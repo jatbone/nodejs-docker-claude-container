@@ -74,7 +74,7 @@ export async function testNetworkConnectivity(
 export async function runClaude(
   prompt: string,
   options: TRunClaudeOptions
-): Promise<Record<string, unknown>> {
+): Promise<string> {
   const apiKey = options.apiKey || process.env.ANTHROPIC_API_KEY;
   const model = options.model || process.env.ANTHROPIC_MODEL || "sonnet";
   const ghToken = options.ghToken || process.env.GH_TOKEN;
@@ -106,7 +106,7 @@ export async function runClaude(
   // Always clone the repo
   const cloneUrl = `https://x-access-token:${ghToken}@github.com/${githubRepo}.git`;
   shellParts.push(
-    `git clone ${cloneUrl} /workspace/repo 2>/dev/null && builtin cd /workspace/repo`
+    `git clone ${cloneUrl} /workspace/repo && builtin cd /workspace/repo`
   );
 
   // Write .mcp.json for GitHub MCP server
@@ -135,7 +135,9 @@ export async function runClaude(
 
   console.log("Creating container...");
 
+  const containerName = `claude-runner-${Date.now()}`;
   const container = await docker.createContainer({
+    name: containerName,
     Image: IMAGE_NAME,
     Cmd: ["sleep", "infinity"],
     Env: env,
@@ -170,40 +172,26 @@ export async function runClaude(
   await container.stop();
   await container.remove();
 
-  const rawOutput = Buffer.concat(chunks).toString("utf-8");
+  // Docker multiplexed stream: each frame has an 8-byte header
+  // [stream_type(1), 0, 0, 0, size(4 big-endian)] followed by payload.
+  const raw = Buffer.concat(chunks);
+  const payloads: Buffer[] = [];
+  let offset = 0;
 
-  // Docker multiplexed stream prepends 8-byte headers to each frame.
-  // Strip non-printable characters that appear before JSON/text content.
-  const cleaned = rawOutput.replace(
-    /[\x00-\x09\x0b\x0c\x0e-\x1f](?![\n\r])/g,
-    ""
-  );
+  while (offset + 8 <= raw.length) {
+    const size = raw.readUInt32BE(offset + 4);
+    const payload = raw.subarray(offset + 8, offset + 8 + size);
+    payloads.push(payload);
+    offset += 8 + size;
+  }
+
+  const output = Buffer.concat(payloads).toString("utf-8").trim();
 
   if (StatusCode !== 0) {
-    throw new Error(`Claude exited with code ${StatusCode}:\n${cleaned}`);
+    throw new Error(`Claude exited with code ${StatusCode}:\n${output}`);
   }
 
-  // The JSON output may be preceded by stderr lines — find the last JSON object
-  const lines = cleaned.split("\n");
-  let jsonStr: string | null = null;
-
-  for (let i = lines.length - 1; i >= 0; i--) {
-    const trimmed = lines[i].trim();
-    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
-      jsonStr = trimmed;
-      break;
-    }
-  }
-
-  if (jsonStr) {
-    try {
-      return JSON.parse(jsonStr);
-    } catch {
-      // Not valid JSON, return raw
-    }
-  }
-
-  return { raw: cleaned };
+  return output;
 }
 
 function checkEnv(): void {
@@ -239,7 +227,7 @@ async function main(): Promise<void> {
     ghToken: process.env.GH_TOKEN!,
     githubRepo: process.env.GITHUB_REPO!,
   });
-  console.log(JSON.stringify(result, null, 2));
+  console.log(result);
 }
 
 // CLI entry point
