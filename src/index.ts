@@ -71,7 +71,7 @@ export async function testNetworkConnectivity(
 
 export async function runClaude(
   prompt: string,
-  options: TRunClaudeOptions = {}
+  options: TRunClaudeOptions
 ): Promise<Record<string, unknown>> {
   const apiKey = options.apiKey || process.env.ANTHROPIC_API_KEY;
   const model = options.model || process.env.ANTHROPIC_MODEL || "sonnet";
@@ -232,7 +232,11 @@ async function main(): Promise<void> {
 
   console.log(`\nRunning Claude with prompt: "${prompt}"\n`);
 
-  const result = await runClaude(prompt);
+  const result = await runClaude(prompt, {
+    apiKey: process.env.ANTHROPIC_API_KEY!,
+    ghToken: process.env.GH_TOKEN!,
+    githubRepo: process.env.GITHUB_REPO!,
+  });
   console.log(JSON.stringify(result, null, 2));
 }
 
