@@ -84,26 +84,49 @@ export async function runClaude(
     );
   }
 
-  const env = [`ANTHROPIC_API_KEY=${apiKey}`, `ANTHROPIC_MODEL=${model}`];
-
-  if (ghToken) {
-    env.push(`GH_TOKEN=${ghToken}`);
+  if (!ghToken) {
+    throw new Error(
+      "GH_TOKEN is required. Set it in .env or pass via options."
+    );
   }
+
+  if (!githubRepo) {
+    throw new Error(
+      "GITHUB_REPO is required. Set it in .env or pass via options."
+    );
+  }
+
+  const env = [`ANTHROPIC_API_KEY=${apiKey}`, `ANTHROPIC_MODEL=${model}`];
 
   // Build the shell command to run inside the container
   const shellParts: string[] = [];
 
-  if (githubRepo) {
-    shellParts.push(
-      `gh repo clone ${githubRepo} /workspace/repo 2>/dev/null && builtin cd /workspace/repo || true`
-    );
-  }
+  // Always clone the repo
+  const cloneUrl = `https://x-access-token:${ghToken}@github.com/${githubRepo}.git`;
+  shellParts.push(
+    `git clone ${cloneUrl} /workspace/repo 2>/dev/null && builtin cd /workspace/repo`
+  );
+
+  // Write .mcp.json for GitHub MCP server
+  const mcpConfig = JSON.stringify({
+    mcpServers: {
+      github: {
+        command: "npx",
+        args: ["-y", "@modelcontextprotocol/server-github"],
+        env: {
+          GITHUB_PERSONAL_ACCESS_TOKEN: ghToken,
+        },
+      },
+    },
+  });
+  const escapedMcpConfig = mcpConfig.replace(/'/g, "'\\''");
+  shellParts.push(`echo '${escapedMcpConfig}' > /workspace/.mcp.json`);
 
   // Escape single quotes in the prompt for the shell
   const escapedPrompt = prompt.replace(/'/g, "'\\''");
 
   shellParts.push(
-    `claude -p '${escapedPrompt}' --allowedTools 'Bash,Read,Edit,Write' --output-format json --dangerously-skip-permissions`
+    `claude -p '${escapedPrompt}' --allowedTools 'Bash,Read,Edit,Write,mcp' --output-format json --dangerously-skip-permissions`
   );
 
   const cmd = ["bash", "-c", shellParts.join(" && ")];
@@ -182,11 +205,8 @@ export async function runClaude(
 }
 
 function checkEnv(): void {
-  const missing: string[] = [];
-
-  if (!process.env.ANTHROPIC_API_KEY) {
-    missing.push("ANTHROPIC_API_KEY");
-  }
+  const required = ["ANTHROPIC_API_KEY", "GH_TOKEN", "GITHUB_REPO"];
+  const missing = required.filter((key) => !process.env[key]);
 
   if (missing.length > 0) {
     console.error(

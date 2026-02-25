@@ -1,6 +1,6 @@
 export type TRunClaudeOptions = {
-  apiKey?: string;
+  apiKey: string;
   model?: string;
-  ghToken?: string;
-  githubRepo?: string;
+  ghToken: string;
+  githubRepo: string;
 };
