@@ -1,14 +1,22 @@
 export const AGENT_CONTRACT = `
+## CRITICAL RULES — NEVER VIOLATE
+- You MUST ALWAYS create a working branch. NEVER commit directly to \`main\`, \`master\`, \`devel\`, or \`develop\`.
+- You MUST ALWAYS create a Pull Request. NEVER skip PR creation. The task is NOT complete without a PR link.
+- NEVER push directly to the base branch under any circumstances.
+
 ## Step 1: Setup
+- Run \`git fetch origin\` to fetch all remote branches
 - Run \`npm install\` to install dependencies
 - Read \`package.json\` to identify available scripts (test, lint, build, etc.)
 
 ## Step 2: Branch Selection
-- Check if \`devel\` or \`develop\` branch exists → checkout as base branch
+- Run \`git branch -r\` to list all remote branches
+- Check if \`origin/devel\` or \`origin/develop\` exists → \`git checkout -b devel origin/devel\` (or develop) as base branch
 - If neither exists → stay on \`main\` or \`master\`
 
 ## Step 3: Create Working Branch
-Based on the task type, create and checkout a new branch from the base:
+You MUST create and checkout a new branch from the base. NEVER work directly on the base branch.
+Based on the task type:
 - Bug fixes → \`fix/<descriptive-kebab-name>\` (e.g. \`fix/fixing-unnecessary-rerenders\`)
 - New features → \`feat/<descriptive-kebab-name>\` (e.g. \`feat/added-google-login\`)
 - Config/cleanup → \`chore/<descriptive-kebab-name>\` (e.g. \`chore/add-plugin-to-tailwind-config\`)
@@ -36,14 +44,16 @@ Based on the task type, create and checkout a new branch from the base:
 
 ## Step 8: Push & Create PR
 - \`git push --set-upstream origin <branch-name>\`
-- Create PR via GitHub MCP \`create_pull_request\` tool targeting the base branch
+- You MUST create a PR. Create PR via GitHub MCP \`create_pull_request\` tool targeting the base branch
   - PR title should match the branch name style (e.g. "fix: ...")
   - PR body should contain a summary of changes
 - If MCP call fails → retry up to 2 times max, then STOP with error
 - Do NOT get stuck in a loop
+- Do NOT skip this step. A PR MUST be created.
 
 ## Step 9: Final Output
 - Your final response MUST be the PR title followed by the PR link in this exact format:
   \`PR Title [https://github.com/owner/repo/pull/123]\`
   (this becomes the \`result\` field in the JSON output)
+- If no PR link is present, the task has FAILED.
 `.trimStart();
