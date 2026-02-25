@@ -3,6 +3,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import "dotenv/config";
+import { AGENT_CONTRACT } from "./agent-contract.js";
 import type { TRunClaudeOptions } from "./types.js";
 export type { TRunClaudeOptions } from "./types.js";
 
@@ -125,11 +126,15 @@ export async function runClaude(
   const escapedMcpConfig = mcpConfig.replace(/'/g, "'\\''");
   shellParts.push(`echo '${escapedMcpConfig}' > /workspace/.mcp.json`);
 
+  // Write the agent contract system prompt
+  const escapedContract = AGENT_CONTRACT.replace(/'/g, "'\\''");
+  shellParts.push(`echo '${escapedContract}' > /workspace/.agent-contract.md`);
+
   // Escape single quotes in the prompt for the shell
   const escapedPrompt = prompt.replace(/'/g, "'\\''");
 
   shellParts.push(
-    `claude -p '${escapedPrompt}' --allowedTools 'Bash,Read,Edit,Write,mcp' --output-format json --dangerously-skip-permissions`,
+    `claude -p '${escapedPrompt}' --append-system-prompt-file /workspace/.agent-contract.md --allowedTools 'Bash,Read,Edit,Write,mcp' --output-format json --dangerously-skip-permissions`,
   );
 
   const cmd = ["bash", "-c", shellParts.join(" && ")];
