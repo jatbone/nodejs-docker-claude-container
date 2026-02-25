@@ -8,4 +8,8 @@ RUN apt-get update && apt-get install -y \
 # Install Claude Code CLI globally
 RUN npm install -g @anthropic-ai/claude-code
 
+# Create non-root user (Claude CLI refuses --dangerously-skip-permissions as root)
+RUN useradd -m -s /bin/bash claude && mkdir -p /workspace && chown claude:claude /workspace
+
+USER claude
 WORKDIR /workspace
