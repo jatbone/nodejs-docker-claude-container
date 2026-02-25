@@ -1,0 +1,229 @@
+import Docker from "dockerode";
+import path from "node:path";
+import "dotenv/config";
+import type { TRunClaudeOptions } from "./types.js";
+export type { TRunClaudeOptions } from "./types.js";
+
+const docker = new Docker();
+const IMAGE_NAME = "claude-code-runner";
+
+export async function buildImage(): Promise<void> {
+  const images = await docker.listImages({
+    filters: { reference: [IMAGE_NAME] },
+  });
+
+  if (images.length > 0) {
+    console.log(`Image "${IMAGE_NAME}" already exists, skipping build.`);
+    return;
+  }
+
+  console.log(`Building Docker image "${IMAGE_NAME}"...`);
+
+  const contextPath = path.resolve(import.meta.dirname, "..");
+  const stream = await docker.buildImage(
+    { context: contextPath, src: ["Dockerfile", ".dockerignore"] },
+    { t: IMAGE_NAME }
+  );
+
+  await new Promise<void>((resolve, reject) => {
+    docker.modem.followProgress(
+      stream,
+      (err: Error | null) => {
+        if (err) return reject(err);
+        resolve();
+      },
+      (event: { stream?: string }) => {
+        if (event.stream) process.stderr.write(event.stream);
+      }
+    );
+  });
+
+  console.log("Image built successfully.");
+}
+
+export async function testNetworkConnectivity(
+  container: Docker.Container
+): Promise<void> {
+  console.log("Testing container network connectivity...");
+
+  const exec = await container.exec({
+    Cmd: ["curl", "-sf", "--max-time", "10", "https://httpbin.org/ip"],
+    AttachStdout: true,
+    AttachStderr: true,
+  });
+
+  const stream = await exec.start({});
+  await new Promise<void>((resolve) => {
+    stream.on("end", resolve);
+    stream.resume();
+  });
+
+  const { ExitCode } = await exec.inspect();
+
+  if (ExitCode !== 0) {
+    throw new Error(
+      "Network connectivity test failed — container cannot reach the internet."
+    );
+  }
+
+  console.log("Network connectivity OK.");
+}
+
+export async function runClaude(
+  prompt: string,
+  options: TRunClaudeOptions = {}
+): Promise<Record<string, unknown>> {
+  const apiKey = options.apiKey || process.env.ANTHROPIC_API_KEY;
+  const model = options.model || process.env.ANTHROPIC_MODEL || "sonnet";
+  const ghToken = options.ghToken || process.env.GH_TOKEN;
+  const githubRepo = options.githubRepo || process.env.GITHUB_REPO;
+
+  if (!apiKey) {
+    throw new Error(
+      "ANTHROPIC_API_KEY is required. Set it in .env or pass via options."
+    );
+  }
+
+  const env = [`ANTHROPIC_API_KEY=${apiKey}`, `ANTHROPIC_MODEL=${model}`];
+
+  if (ghToken) {
+    env.push(`GH_TOKEN=${ghToken}`);
+  }
+
+  // Build the shell command to run inside the container
+  const shellParts: string[] = [];
+
+  if (githubRepo) {
+    shellParts.push(
+      `gh repo clone ${githubRepo} /workspace/repo 2>/dev/null && builtin cd /workspace/repo || true`
+    );
+  }
+
+  // Escape single quotes in the prompt for the shell
+  const escapedPrompt = prompt.replace(/'/g, "'\\''");
+
+  shellParts.push(
+    `claude -p '${escapedPrompt}' --allowedTools 'Bash,Read,Edit,Write' --output-format json --dangerously-skip-permissions`
+  );
+
+  const cmd = ["bash", "-c", shellParts.join(" && ")];
+
+  console.log("Creating container...");
+
+  const container = await docker.createContainer({
+    Image: IMAGE_NAME,
+    Cmd: ["sleep", "infinity"],
+    Env: env,
+    AttachStdout: true,
+    AttachStderr: true,
+    HostConfig: {
+      NetworkMode: "bridge",
+    },
+    WorkingDir: "/workspace",
+  });
+
+  await container.start();
+  await testNetworkConnectivity(container);
+
+  // Run the Claude command via exec
+  const exec = await container.exec({
+    Cmd: cmd,
+    AttachStdout: true,
+    AttachStderr: true,
+  });
+
+  const execStream = await exec.start({});
+
+  // Collect stdout and stderr
+  const chunks: Buffer[] = [];
+  await new Promise<void>((resolve) => {
+    execStream.on("data", (chunk: Buffer) => chunks.push(chunk));
+    execStream.on("end", resolve);
+  });
+
+  const { ExitCode: StatusCode } = await exec.inspect();
+  await container.stop();
+  await container.remove();
+
+  const rawOutput = Buffer.concat(chunks).toString("utf-8");
+
+  // Docker multiplexed stream prepends 8-byte headers to each frame.
+  // Strip non-printable characters that appear before JSON/text content.
+  const cleaned = rawOutput.replace(
+    /[\x00-\x09\x0b\x0c\x0e-\x1f](?![\n\r])/g,
+    ""
+  );
+
+  if (StatusCode !== 0) {
+    throw new Error(`Claude exited with code ${StatusCode}:\n${cleaned}`);
+  }
+
+  // The JSON output may be preceded by stderr lines — find the last JSON object
+  const lines = cleaned.split("\n");
+  let jsonStr: string | null = null;
+
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const trimmed = lines[i].trim();
+    if (trimmed.startsWith("{") || trimmed.startsWith("[")) {
+      jsonStr = trimmed;
+      break;
+    }
+  }
+
+  if (jsonStr) {
+    try {
+      return JSON.parse(jsonStr);
+    } catch {
+      // Not valid JSON, return raw
+    }
+  }
+
+  return { raw: cleaned };
+}
+
+function checkEnv(): void {
+  const missing: string[] = [];
+
+  if (!process.env.ANTHROPIC_API_KEY) {
+    missing.push("ANTHROPIC_API_KEY");
+  }
+
+  if (missing.length > 0) {
+    console.error(
+      `Missing required environment variable(s): ${missing.join(", ")}`
+    );
+    console.error("Set them in .env or export them in your shell.");
+    process.exit(1);
+  }
+}
+
+async function main(): Promise<void> {
+  const prompt = process.argv.slice(2).join(" ");
+
+  if (!prompt) {
+    console.error("Usage: npx tsx src/index.ts <prompt>");
+    console.error('Example: npx tsx src/index.ts "What is 2+2?"');
+    process.exit(1);
+  }
+
+  checkEnv();
+
+  await buildImage();
+
+  console.log(`\nRunning Claude with prompt: "${prompt}"\n`);
+
+  const result = await runClaude(prompt);
+  console.log(JSON.stringify(result, null, 2));
+}
+
+// CLI entry point
+const isMainModule =
+  import.meta.url === `file://${process.argv[1]}` ||
+  process.argv[1]?.endsWith("src/index.ts");
+
+if (isMainModule) {
+  main().catch((err: Error) => {
+    console.error("Error:", err.message);
+    process.exit(1);
+  });
+}
