@@ -156,7 +156,11 @@ export async function runClaude(
   });
 
   await container.start();
+  console.log("Container started.");
+
   await testNetworkConnectivity(container);
+
+  console.log("Executing agent...");
 
   // Run the Claude command via exec
   const exec = await container.exec({
@@ -174,7 +178,10 @@ export async function runClaude(
   const stderr = new PassThrough();
 
   stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
-  stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
+  stderr.on("data", (chunk: Buffer) => {
+    stderrChunks.push(chunk);
+    process.stderr.write(chunk);
+  });
 
   await new Promise<void>((resolve) => {
     execStream.on("end", resolve);
@@ -182,15 +189,13 @@ export async function runClaude(
   });
 
   const { ExitCode: StatusCode } = await exec.inspect();
+  console.log("Agent finished.");
+
   await container.stop();
   await container.remove();
+  console.log("Container stopped and removed.");
 
   const output = Buffer.concat(stdoutChunks).toString("utf-8").trim();
-  const stderrOutput = Buffer.concat(stderrChunks).toString("utf-8").trim();
-
-  if (stderrOutput) {
-    console.log("stderrOutput: ", stderrOutput);
-  }
 
   if (StatusCode !== 0) {
     throw new Error(`Claude exited with code ${StatusCode}:\n${output}`);
