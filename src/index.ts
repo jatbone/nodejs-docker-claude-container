@@ -1,5 +1,6 @@
 import Docker from "dockerode";
 import path from "node:path";
+import { PassThrough } from "node:stream";
 import { fileURLToPath } from "node:url";
 import "dotenv/config";
 import type { TRunClaudeOptions } from "./types.js";
@@ -24,7 +25,7 @@ export async function buildImage(): Promise<void> {
   const contextPath = path.resolve(__dirname, "..");
   const stream = await docker.buildImage(
     { context: contextPath, src: ["Dockerfile", ".dockerignore"] },
-    { t: IMAGE_NAME }
+    { t: IMAGE_NAME },
   );
 
   await new Promise<void>((resolve, reject) => {
@@ -36,7 +37,7 @@ export async function buildImage(): Promise<void> {
       },
       (event: { stream?: string }) => {
         if (event.stream) process.stderr.write(event.stream);
-      }
+      },
     );
   });
 
@@ -44,7 +45,7 @@ export async function buildImage(): Promise<void> {
 }
 
 export async function testNetworkConnectivity(
-  container: Docker.Container
+  container: Docker.Container,
 ): Promise<void> {
   console.log("Testing container network connectivity...");
 
@@ -64,7 +65,7 @@ export async function testNetworkConnectivity(
 
   if (ExitCode !== 0) {
     throw new Error(
-      "Network connectivity test failed — container cannot reach the internet."
+      "Network connectivity test failed — container cannot reach the internet.",
     );
   }
 
@@ -73,7 +74,7 @@ export async function testNetworkConnectivity(
 
 export async function runClaude(
   prompt: string,
-  options: TRunClaudeOptions
+  options: TRunClaudeOptions,
 ): Promise<string> {
   const apiKey = options.apiKey || process.env.ANTHROPIC_API_KEY;
   const model = options.model || process.env.ANTHROPIC_MODEL || "sonnet";
@@ -82,19 +83,19 @@ export async function runClaude(
 
   if (!apiKey) {
     throw new Error(
-      "ANTHROPIC_API_KEY is required. Set it in .env or pass via options."
+      "ANTHROPIC_API_KEY is required. Set it in .env or pass via options.",
     );
   }
 
   if (!ghToken) {
     throw new Error(
-      "GH_TOKEN is required. Set it in .env or pass via options."
+      "GH_TOKEN is required. Set it in .env or pass via options.",
     );
   }
 
   if (!githubRepo) {
     throw new Error(
-      "GITHUB_REPO is required. Set it in .env or pass via options."
+      "GITHUB_REPO is required. Set it in .env or pass via options.",
     );
   }
 
@@ -106,7 +107,7 @@ export async function runClaude(
   // Always clone the repo
   const cloneUrl = `https://x-access-token:${ghToken}@github.com/${githubRepo}.git`;
   shellParts.push(
-    `git clone ${cloneUrl} /workspace/repo && builtin cd /workspace/repo`
+    `git clone ${cloneUrl} /workspace/repo && builtin cd /workspace/repo`,
   );
 
   // Write .mcp.json for GitHub MCP server
@@ -128,7 +129,7 @@ export async function runClaude(
   const escapedPrompt = prompt.replace(/'/g, "'\\''");
 
   shellParts.push(
-    `claude -p '${escapedPrompt}' --allowedTools 'Bash,Read,Edit,Write,mcp' --output-format json --dangerously-skip-permissions`
+    `claude -p '${escapedPrompt}' --allowedTools 'Bash,Read,Edit,Write,mcp' --output-format json --dangerously-skip-permissions`,
   );
 
   const cmd = ["bash", "-c", shellParts.join(" && ")];
@@ -161,31 +162,30 @@ export async function runClaude(
 
   const execStream = await exec.start({});
 
-  // Collect stdout and stderr
-  const chunks: Buffer[] = [];
+  // Demux Docker multiplexed stream into separate stdout/stderr
+  const stdoutChunks: Buffer[] = [];
+  const stderrChunks: Buffer[] = [];
+  const stdout = new PassThrough();
+  const stderr = new PassThrough();
+
+  stdout.on("data", (chunk: Buffer) => stdoutChunks.push(chunk));
+  stderr.on("data", (chunk: Buffer) => stderrChunks.push(chunk));
+
   await new Promise<void>((resolve) => {
-    execStream.on("data", (chunk: Buffer) => chunks.push(chunk));
     execStream.on("end", resolve);
+    docker.modem.demuxStream(execStream, stdout, stderr);
   });
 
   const { ExitCode: StatusCode } = await exec.inspect();
   await container.stop();
   await container.remove();
 
-  // Docker multiplexed stream: each frame has an 8-byte header
-  // [stream_type(1), 0, 0, 0, size(4 big-endian)] followed by payload.
-  const raw = Buffer.concat(chunks);
-  const payloads: Buffer[] = [];
-  let offset = 0;
+  const output = Buffer.concat(stdoutChunks).toString("utf-8").trim();
+  const stderrOutput = Buffer.concat(stderrChunks).toString("utf-8").trim();
 
-  while (offset + 8 <= raw.length) {
-    const size = raw.readUInt32BE(offset + 4);
-    const payload = raw.subarray(offset + 8, offset + 8 + size);
-    payloads.push(payload);
-    offset += 8 + size;
+  if (stderrOutput) {
+    console.log("stderrOutput: ", stderrOutput);
   }
-
-  const output = Buffer.concat(payloads).toString("utf-8").trim();
 
   if (StatusCode !== 0) {
     throw new Error(`Claude exited with code ${StatusCode}:\n${output}`);
@@ -200,7 +200,7 @@ function checkEnv(): void {
 
   if (missing.length > 0) {
     console.error(
-      `Missing required environment variable(s): ${missing.join(", ")}`
+      `Missing required environment variable(s): ${missing.join(", ")}`,
     );
     console.error("Set them in .env or export them in your shell.");
     process.exit(1);
