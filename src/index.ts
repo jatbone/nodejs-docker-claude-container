@@ -1,5 +1,6 @@
 import Docker from "dockerode";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import "dotenv/config";
 import type { TRunClaudeOptions } from "./types.js";
 export type { TRunClaudeOptions } from "./types.js";
@@ -19,7 +20,8 @@ export async function buildImage(): Promise<void> {
 
   console.log(`Building Docker image "${IMAGE_NAME}"...`);
 
-  const contextPath = path.resolve(import.meta.dirname, "..");
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const contextPath = path.resolve(__dirname, "..");
   const stream = await docker.buildImage(
     { context: contextPath, src: ["Dockerfile", ".dockerignore"] },
     { t: IMAGE_NAME }
@@ -221,8 +223,8 @@ async function main(): Promise<void> {
   const prompt = process.argv.slice(2).join(" ");
 
   if (!prompt) {
-    console.error("Usage: npx tsx src/index.ts <prompt>");
-    console.error('Example: npx tsx src/index.ts "What is 2+2?"');
+    console.error("Usage: node dist/index.js <prompt>");
+    console.error('Example: node dist/index.js "What is 2+2?"');
     process.exit(1);
   }
 
@@ -242,8 +244,8 @@ async function main(): Promise<void> {
 
 // CLI entry point
 const isMainModule =
-  import.meta.url === `file://${process.argv[1]}` ||
-  process.argv[1]?.endsWith("src/index.ts");
+  path.resolve(fileURLToPath(import.meta.url)) ===
+  path.resolve(process.argv[1]);
 
 if (isMainModule) {
   main().catch((err: Error) => {

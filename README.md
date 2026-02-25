@@ -24,6 +24,7 @@ git clone <this-repo> && cd claude-code-docker-runner
 cp .env.example .env
 # Fill in your keys in .env
 npm install
+npm run build
 ```
 
 ## Usage
@@ -34,7 +35,7 @@ export ANTHROPIC_API_KEY=sk-ant-...
 export GH_TOKEN=github_pat_...
 export GITHUB_REPO=acme-corp/my-app
 
-npx tsx src/index.ts "List the open issues in this repo"
+node dist/index.js "List the open issues in this repo"
 ```
 
 `GITHUB_REPO` uses the `owner/repo` format, for example:
@@ -46,7 +47,7 @@ npx tsx src/index.ts "List the open issues in this repo"
 **Programmatic usage:**
 
 ```typescript
-import { buildImage, runClaude } from "./src/index.js";
+import { buildImage, runClaude } from "./dist/index.js";
 
 await buildImage();
 const result = await runClaude("Summarize this codebase", {
